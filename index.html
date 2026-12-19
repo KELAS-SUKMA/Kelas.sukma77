@@ -45,60 +45,48 @@ Error generating stack: `+u.message+`
 const SUPABASE_URL='https://hbpaizdatzxlmzligdzw.supabase.co';
 const SUPABASE_KEY='sb_publishable_9c5qTdBmX2qNFd6iOfchLg_wXIi_9sO';
 const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-  async function loadSAKTI() {
-    function gantiTahunDiLayar(tahunBaru){
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
-    let node;
-    while(node = walker.nextNode()){
-      if(node.nodeValue && /20(25|26|27)/.test(node.nodeValue)){
-        node.nodeValue = node.nodeValue.replace(/20(25|26|27)/g, tahunBaru);
-      }
-    }
-    document.title = document.title.replace(/20(25|26|27)/g, tahunBaru);
-  }
 
-  async function loadSAKTI() {
-    try {
-      const {data} = await supabaseClient.from('site_settings').select('*');
-      if(!data) return;
-      const row = data.find(r=>r.key==='tahun');
-      if(!row) return;
-      const v = typeof row.value==='string' ? JSON.parse(row.value) : row.value;
-      const t = v.text || v.tahun || '2027';
-      localStorage.setItem('tahun_sakti', t);
-      gantiTahunDiLayar(t);
-      setTimeout(()=>gantiTahunDiLayar(t), 1000);
-      setTimeout(()=>gantiTahunDiLayar(t), 3000);
-      setTimeout(()=>gantiTahunDiLayar(t), 5000);
-    } catch(e){}
-  }
-  loadSAKTI();
-  window.saveSAKTI = async function(tahunBaru) {
-    await supabaseClient.from('site_settings').upsert({key:'tahun', value:{text:tahunBaru}}, {onConflict:'key'});
-    localStorage.setItem('tahun_sakti', tahunBaru);
-    alert('✅ BERHASIL SAKTI! Tahun '+tahunBaru+' langsung live di semua HP!');
-    location.reload();
-  }
-  </script>
+// Semua isi web yang harus sama di semua HP. Login/password/session SENGAJA tidak ikut.
+const SYNC_KEYS=['sukma_global_settings','sukma_admin_settings','sukma_global','sukma_content','sukma_assets','sukma_assets_sampul','sukma_assets_founder','sukma_assets_logo','sukma_assets_footer','sukma_sampul','sukma_founder','sukma_logo','sukma_footerLogo','sukma_questions','sukma_videos','sukma_primary','tahun_sakti'];
+const origSet=localStorage.setItem.bind(localStorage);
+let syncTimer=null, applyingRemote=false;
 
-    <script>
-// AUTO-HOOK ADMIN SAVE -> SAKTI
-setInterval(()=>{
-  const btns=[...document.querySelectorAll('button')];
-  const saveBtn=btns.find(b=>/save|simpan/i.test(b.textContent||''));
-  if(saveBtn && !saveBtn.dataset.saktiHooked){
-    saveBtn.dataset.saktiHooked='1';
-    saveBtn.addEventListener('click',()=>{
-      setTimeout(()=>{
-        const inputs=[...document.querySelectorAll('input')];
-        const tahunInput=inputs.find(i=> /^\d{4}$/.test(i.value) && i.value.startsWith('20'));
-        if(tahunInput && window.saveSAKTI){
-          saveSAKTI(tahunInput.value);
-        }
-      },800);
-    });
-  }
-},1500);
+function collectLocal(){
+  const data={};
+  SYNC_KEYS.forEach(k=>{const v=localStorage.getItem(k); if(v!==null) data[k]=v;});
+  return data;
+}
+async function pushToSupabase(){
+  if(applyingRemote) return;
+  const payload={updated_at:Date.now(), data:collectLocal()};
+  const {error}=await supabaseClient.from('site_settings').upsert({key:'all_content', value:payload},{onConflict:'key'});
+  if(error){ console.error('Gagal simpan ke Supabase',error); alert('Gagal simpan online: '+error.message); return; }
+  origSet('sukma_sync_at', String(payload.updated_at));
+  console.log('Tersimpan online, semua HP akan sama.');
+}
+function schedulePush(){ clearTimeout(syncTimer); syncTimer=setTimeout(pushToSupabase,1200); }
+
+// Setiap admin klik simpan, React nulis ke localStorage -> otomatis ikut ke Supabase
+localStorage.setItem=function(k,v){ origSet(k,v); if(SYNC_KEYS.includes(k)) schedulePush(); };
+
+async function loadFromSupabase(){
+  try{
+    const {data,error}=await supabaseClient.from('site_settings').select('*').eq('key','all_content').maybeSingle();
+    if(error||!data) return;
+    const v=typeof data.value==='string'?JSON.parse(data.value):data.value;
+    if(!v||!v.data) return;
+    const localAt=Number(localStorage.getItem('sukma_sync_at')||0);
+    if(v.updated_at<=localAt) return;
+    applyingRemote=true;
+    let changed=false;
+    Object.entries(v.data).forEach(([k,val])=>{ if(SYNC_KEYS.includes(k)&&localStorage.getItem(k)!==val){origSet(k,val); changed=true;} });
+    origSet('sukma_sync_at',String(v.updated_at));
+    applyingRemote=false;
+    if(changed && !sessionStorage.getItem('sukma_reloaded')){ sessionStorage.setItem('sukma_reloaded','1'); location.reload(); }
+  }catch(e){ console.error(e); }
+}
+loadFromSupabase();
+window.saveSAKTI=pushToSupabase;
 </script>
-      </body>
+</body>
 </html>
